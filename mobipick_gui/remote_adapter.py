@@ -6,6 +6,7 @@ threads can read without depending on the Qt event thread.
 """
 from __future__ import annotations
 
+import functools
 import html
 import subprocess
 import threading
@@ -67,6 +68,25 @@ def _stop_containers(names: list[str]) -> list[str]:
     return failed
 
 
+def _refreshes_snapshot(method):
+    """Publish the state snapshot as soon as ``method`` has changed the GUI.
+
+    The HTTP reads (``GET /buttons``, ``/status``, ``/tabs``) answer from the
+    snapshot, which the icon timer otherwise renews only on its next tick: a
+    read sent right after the reply of a reload, an argument change or a
+    button press could still show the state from before it.  The method runs
+    on the GUI thread, so publishing here is safe and costs one walk of the
+    widgets.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        result = method(self, *args, **kwargs)
+        self._publish_after_change()
+        return result
+    wrapper.refreshes_snapshot = True
+    return wrapper
+
+
 class MainWindowRemoteAdapter(GuiAdapter):
     """Expose MainWindow state and actions to the remote-control server."""
 
@@ -110,6 +130,14 @@ class MainWindowRemoteAdapter(GuiAdapter):
         snapshot = self._status_from_gui()
         with self._snapshot_lock:
             self._snapshot = snapshot
+
+    def _publish_after_change(self) -> None:
+        # adapters built without a window snapshot (shell-only harnesses) keep none
+        if getattr(self, '_snapshot_lock', None) is None:
+            return
+        window = self.window
+        if hasattr(window, '_button_widgets') and hasattr(window, 'tasks'):
+            self.publish_snapshot()
 
     def status(self) -> dict:
         """Return the latest GUI snapshot without accessing Qt objects."""
@@ -184,6 +212,7 @@ class MainWindowRemoteAdapter(GuiAdapter):
     def workspaces(self) -> dict:
         return self.window.workspaces_status()
 
+    @_refreshes_snapshot
     def set_workspace(self, name: str) -> dict:
         from .config import CONFIG
         from .remote_control import RemoteControlError
@@ -200,6 +229,7 @@ class MainWindowRemoteAdapter(GuiAdapter):
     def headless(self) -> dict:
         return self.window.headless_status()
 
+    @_refreshes_snapshot
     def set_headless(self, enabled: bool) -> dict:
         if enabled and self.window._remote_master_enabled():
             from .headless import HEADLESS_SIM_ONLY_REASON
@@ -268,6 +298,7 @@ class MainWindowRemoteAdapter(GuiAdapter):
     def args(self) -> list[dict]:
         return self.window.generic_args()
 
+    @_refreshes_snapshot
     def set_args(self, values: dict) -> list[dict]:
         try:
             return self.window.set_generic_args(values)
@@ -284,6 +315,7 @@ class MainWindowRemoteAdapter(GuiAdapter):
             raise RemoteControlError('this button profile has no features file')
         return self.window._features
 
+    @_refreshes_snapshot
     def set_features(self, body: dict) -> dict:
         """Switch features relative to the current state: {"on": [keys], "off": [keys], "modes": {group: mode},
         "options": {name: value}}. On a remote ROS master careful features and modes stay off: only a tick in the
@@ -305,6 +337,7 @@ class MainWindowRemoteAdapter(GuiAdapter):
             selection, options=body.get('options') or None, source='remote control')
         return self._report_ignored_careful(body, report)
 
+    @_refreshes_snapshot
     def set_preset(self, body: dict) -> dict:
         """{"name": preset} loads a preset; {"save": name, "description": text} saves the current selection as the
         user's preset."""
@@ -369,6 +402,7 @@ class MainWindowRemoteAdapter(GuiAdapter):
         window._log_info(f'remote control: {action} {key} refused: headless, it opens a window')
         return {'accepted': False, 'reason': reason, 'button': before}
 
+    @_refreshes_snapshot
     def press_button(self, key: str, action: str = 'click') -> dict:
         widget = self._button_widget(key)
         if widget is None:
@@ -455,10 +489,12 @@ class MainWindowRemoteAdapter(GuiAdapter):
             })
         return entries
 
+    @_refreshes_snapshot
     def reload_configuration(self) -> dict:
         """Re-read config and the button profile without restarting the GUI."""
         return self.window.reload_configuration()
 
+    @_refreshes_snapshot
     def stop_tab(self, key: str) -> dict:
         """Stop the process behind tab ``key``; remote shells are handled by the server."""
         window = self.window
