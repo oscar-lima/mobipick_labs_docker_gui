@@ -1497,7 +1497,7 @@ class RemoteControlServer:
                 values = {k: v for k, v in dict(values).items() if k != 'args'}
                 if not values:
                     raise RemoteControlError('body must map argument names to values')
-                return {'args': self._invoke(lambda: self.adapter.set_args(values))}
+                return self._invoke(lambda: self.adapter.set_args_by_agent(values))
             raise RemoteControlError('method not allowed', status=HTTPStatus.METHOD_NOT_ALLOWED)
         if head == 'features' and len(parts) == 1:
             if method == 'GET':
@@ -1635,10 +1635,14 @@ class RemoteControlServer:
                     button=refusal.get('button'),
                 )
         since = self.events.last_seq
+        ignored = {}
         if args and action != 'stop':
-            self._invoke(lambda: self.adapter.set_args(args))
-        result = self._invoke(lambda: self.adapter.press_button(key, action))
+            ignored = self._invoke(lambda: self.adapter.set_args_by_agent(args)).get('ignored_args') or {}
+        client = self._request_client() or self._current_client() or 'remote control'
+        result = self._invoke(lambda: self.adapter.press_button_by(key, action, client))
         result = dict(result)
+        if ignored:
+            result['ignored_args'] = ignored
         if result.get('accepted'):
             # a click toggles: it starts the process unless it was running
             if action == 'stop' or (action == 'click' and result.get('was_running')):
@@ -2033,6 +2037,10 @@ class GuiAdapter:
     def press_button(self, key: str, action: str) -> dict:
         raise NotImplementedError
 
+    def press_button_by(self, key: str, action: str, client: str) -> dict:
+        """Press for a remote-control client (an agent): its starts get the buttons' ``agent_args``."""
+        return self.press_button(key, action)
+
     def window_press_refusal(self, key: str, action: str) -> dict | None:
         """Refusal for a remote press that would open a window while headless.
 
@@ -2051,6 +2059,10 @@ class GuiAdapter:
 
     def set_args(self, values: dict) -> list[dict]:
         raise RemoteControlError('this GUI has no toolbar arguments')
+
+    def set_args_by_agent(self, values: dict) -> dict:
+        """set_args for a remote-control client; names an agent's start sets itself are left alone and listed."""
+        return {'args': self.set_args(values), 'ignored_args': {}}
 
     def tabs(self) -> list[dict]:
         raise NotImplementedError

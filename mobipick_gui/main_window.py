@@ -9196,10 +9196,11 @@ CMD ["bash"]
             _mark_disabled_combo(combo, reason or None, remedy)
         MainWindow._update_advanced_tabs(self)
 
-    def _command_with_generic_args(self, command: str, config: dict) -> str:
+    def _command_with_generic_args(self, command: str, config: dict, agent: str = '') -> str:
         """Append configured, non-empty generic ROS arguments to a command. The arguments whose scope is off are left
         off (sim only on a remote ROS master, real robot only in the simulation; the launch file's own default
-        applies), also when headless mode or a rule sets them."""
+        applies), also when headless mode or a rule sets them. ``agent``: the remote-control client starting the
+        button; then its ``agent_args`` win over the dropdowns, headless mode and the rules."""
         full_command = str(command or '').strip()
         if not full_command:
             return ''
@@ -9208,6 +9209,8 @@ CMD ["bash"]
             dict(config.get('headless_args') or {})
             if getattr(self, '_headless_mode', False) else {}
         )
+        forced = dict(config.get('agent_args') or {}) if agent else {}
+        headless_args.update(forced)
         scope_off_names = set(MainWindow._scope_off_arg_names(self))
         for slot in GENERIC_BUTTON_ARG_SLOTS:
             if not config.get(f'arg_{slot}_applies'):
@@ -9234,7 +9237,7 @@ CMD ["bash"]
                 self, rules, MainWindow._option_rule_combos(self)
             )
             for name, value in rules.start_args(state, key):
-                if name in scope_off_names:
+                if name in scope_off_names or name in forced:
                     continue
                 full_command += f' {name}:={self._sh_quote(value)}'
         return full_command
@@ -9573,6 +9576,11 @@ CMD ["bash"]
         if not hasattr(self, '_active_config_button_configs'):
             self._active_config_button_configs = {}
         self._active_config_button_configs[key] = copy.deepcopy(config)
+        # an agent's start (remote control, or an Auto Launch it started): agent_args apply, the user's click: none
+        agent = str(getattr(self, '_remote_start_client', '') or '')
+        if agent and config.get('agent_args'):
+            forced = ' '.join(f'{n}:={v}' for n, v in config['agent_args'].items())
+            self._log_info(f'{key}: started by {agent} through the remote control, so {forced}')
 
         def _apply_env(
             cmd: str,
@@ -9594,6 +9602,7 @@ CMD ["bash"]
                 self,
                 command,
                 config,
+                agent,
             )
             if config.get('world_config_required'):
                 arg_name = str(config.get('world_arg_name') or 'world_config')
@@ -13017,6 +13026,8 @@ CMD ["bash"]
 
     def _start_auto_launch_stack(self):
         self._auto_launch_stopping = False
+        # an Auto Launch an agent started through the remote control starts its buttons as that agent's
+        self._auto_launch_agent = str(getattr(self, '_remote_start_client', '') or '')
         plan = self._launch_plan if isinstance(self._launch_plan, dict) else {}
         advanced = plan.get('mode') == 'advanced'
         timeline = plan.get('timeline') or []
@@ -13658,7 +13669,12 @@ CMD ["bash"]
                     blocked.add(key)
                 return False
         if key in self._config_buttons:
-            self._on_config_button_clicked(key, popup=False)
+            previous = getattr(self, '_remote_start_client', '')
+            self._remote_start_client = getattr(self, '_auto_launch_agent', '') or previous
+            try:
+                self._on_config_button_clicked(key, popup=False)
+            finally:
+                self._remote_start_client = previous
             return True
         if key == 'roscore':
             self.toggle_roscore()
@@ -16093,12 +16109,15 @@ CMD ["bash"]
         preset: str | None = None,
         ticked_careful=(),
         source: str = 'Features dialog',
+        keep_names=(),
     ) -> dict:
         """Select the argument values of a feature selection (every mode group, every feature on or off) plus plain
         ``options``. On a remote ROS master careful features and modes stay off unless ``ticked_careful`` names them:
         only the Features dialog passes it, with the keys the user confirmed there by a tick; the gate also holds for
         the plain options (a preset's or the remote API's), which cannot set a value an unticked careful one sets.
-        Values the profile lacks, the rules refuse or a disabled dropdown keeps are reported, not raised."""
+        Values the profile lacks, the rules refuse or a disabled dropdown keeps are reported, not raised.
+        ``keep_names``: dropdowns this call leaves as they are (the remote control passes the names an agent's start
+        sets itself); a value for one that differs from its dropdown is reported in ``ignored_args``."""
         features = self._features
         careful_off: list[str] = []
         remote = self._remote_master_enabled()
@@ -16113,6 +16132,8 @@ CMD ["bash"]
             values, refused = feature_sets.gate_careful_options(features, values, gated, set(ticked_careful))
         entries = {entry['name']: entry for entry in self.generic_args()}
         inputs = getattr(self, '_generic_arg_inputs', {})
+        ignored = {name: values.pop(name) for name in keep_names if name in values}
+        ignored = {name: value for name, value in ignored.items() if entries.get(name, {}).get('value') != value}
         applied: dict[str, str] = {}
         missing: list[str] = []
         for name, value in values.items():
@@ -16144,15 +16165,17 @@ CMD ["bash"]
                if refused else '')
             + (f', careful kept off on the real robot: {", ".join(careful_off)}' if careful_off else '')
             + (f', not in this profile: {", ".join(missing)}' if missing else '')
+            + (f', left as the user chose (an agent\'s start sets it itself): '
+               f'{", ".join(f"{n}={v}" for n, v in ignored.items())}' if ignored else '')
         )
         self._log_info(summary)
         MainWindow._refresh_features_controls(self)
         return {'preset': preset, 'applied': applied, 'refused': refused, 'missing': missing,
-                'careful_kept_off': careful_off, 'summary': summary}
+                'careful_kept_off': careful_off, 'ignored_args': ignored, 'summary': summary}
 
-    def load_feature_preset(self, name: str, *, source: str = 'Features dialog') -> dict:
+    def load_feature_preset(self, name: str, *, source: str = 'Features dialog', keep_names=()) -> dict:
         """Apply a preset by name; on a remote ROS master its careful features and modes stay off (a tick in the
-        Features dialog is the only way to switch one on there)."""
+        Features dialog is the only way to switch one on there). ``keep_names``: as in apply_feature_selection."""
         preset = getattr(self, '_feature_presets', {}).get(name)
         if preset is None:
             raise ValueError(
@@ -16164,6 +16187,7 @@ CMD ["bash"]
             options=preset.options,
             preset=name,
             source=source,
+            keep_names=keep_names,
         )
         target = 'real' if self._remote_master_enabled() else 'sim'
         report['target_mismatch'] = (

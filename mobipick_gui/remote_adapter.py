@@ -287,6 +287,8 @@ class MainWindowRemoteAdapter(GuiAdapter):
                 window._command_with_generic_args(str(config.get('command')), config)
                 if config.get('command') else None
             ),
+            # what a start through the remote control (an agent's) forces on top of full_command
+            'agent_args': dict(config.get('agent_args') or {}),
             **window.button_readiness(key),
         }
 
@@ -304,6 +306,33 @@ class MainWindowRemoteAdapter(GuiAdapter):
             return self.window.set_generic_args(values)
         except ValueError as exc:
             raise RemoteControlError(str(exc)) from exc
+
+    def _agent_arg_names(self) -> dict[str, list[str]]:
+        '''name -> the buttons whose agent_args set it: an agent's start of them sets it itself.'''
+        names: dict[str, list[str]] = {}
+        for key, config in getattr(self.window, '_config_buttons', {}).items():
+            for name in dict(config.get('agent_args') or {}):
+                names.setdefault(str(name), []).append(str(key))
+        return names
+
+    @_refreshes_snapshot
+    def set_args_by_agent(self, values: dict) -> dict:
+        '''set_args for a remote-control client: a name an agent's start sets itself (agent_args) never moves its
+        dropdown, which stays the user's choice for the user's own starts; it is logged and listed in
+        ``ignored_args``.'''
+        names = self._agent_arg_names()
+        ignored = {str(name): str(value).strip() for name, value in dict(values).items() if str(name) in names}
+        rest = {name: value for name, value in dict(values).items() if str(name) not in names}
+        if ignored:
+            buttons = sorted({key for name in ignored for key in names[name]})
+            self.window._log_info(
+                f'remote control: {", ".join(f"{n}={v}" for n, v in ignored.items())} ignored: an agent\'s start of '
+                f'{", ".join(buttons)} sets it itself, the dropdown stays the user\'s choice')
+        try:
+            args = self.window.set_generic_args(rest) if rest else self.window.generic_args()
+        except ValueError as exc:
+            raise RemoteControlError(str(exc)) from exc
+        return {'args': args, 'ignored_args': ignored}
 
     # -- features and presets ---------------------------------------------
 
@@ -334,7 +363,8 @@ class MainWindowRemoteAdapter(GuiAdapter):
         selection.features_on = (selection.features_on | on) - off
         selection.modes.update(modes)
         report = self.window.apply_feature_selection(
-            selection, options=body.get('options') or None, source='remote control')
+            selection, options=body.get('options') or None, source='remote control',
+            keep_names=self._agent_arg_names())
         return self._report_ignored_careful(body, report)
 
     @_refreshes_snapshot
@@ -347,7 +377,8 @@ class MainWindowRemoteAdapter(GuiAdapter):
                 return self.window.save_feature_preset(str(body['save']), str(body.get('description') or ''))
             if not body.get('name'):
                 raise RemoteControlError('body must be {"name": "<preset>"} or {"save": "<name>"}')
-            report = self.window.load_feature_preset(str(body['name']), source='remote control')
+            report = self.window.load_feature_preset(str(body['name']), source='remote control',
+                                                     keep_names=self._agent_arg_names())
             return self._report_ignored_careful(body, report)
         except (OSError, ValueError) as exc:
             raise RemoteControlError(str(exc)) from exc
@@ -401,6 +432,15 @@ class MainWindowRemoteAdapter(GuiAdapter):
         reason = headless_window_refusal(key, before['label'])
         window._log_info(f'remote control: {action} {key} refused: headless, it opens a window')
         return {'accepted': False, 'reason': reason, 'button': before}
+
+    def press_button_by(self, key: str, action: str, client: str) -> dict:
+        # a start in this click is an agent's: the button gets its agent_args (main_window._run_config_command)
+        previous = getattr(self.window, '_remote_start_client', '')
+        self.window._remote_start_client = str(client or 'remote control')
+        try:
+            return self.press_button(key, action)
+        finally:
+            self.window._remote_start_client = previous
 
     @_refreshes_snapshot
     def press_button(self, key: str, action: str = 'click') -> dict:

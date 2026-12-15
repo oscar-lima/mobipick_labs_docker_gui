@@ -600,6 +600,17 @@ Command entries can declare:
 - `headless_args`, a mapping of ROS arguments the button gets while headless
   mode is on, e.g. `{gui: 'false'}` for the simulator. A name that is also a
   generic argument slot replaces the selected value; the others are appended;
+- `agent_args`, a mapping of ROS arguments a command button gets whenever an
+  agent starts it through the remote control (a remote press, or an Auto Launch
+  started remotely), e.g. `{save_pictures: 'false'}` so runs made by agents
+  save no pictures. They win over the selected value, headless mode and the
+  option rules, so an agent cannot set another value; a start by the user's
+  click does not get them. The GUI log says so at each such start, and
+  `GET /buttons` lists them per button. The remote control never moves the
+  dropdown of such a name (`POST /args`, the `args` of a press, the options
+  and features of `POST /features`, `POST /preset`): it stays the user's
+  choice for the user's own starts; the value is left out, logged, and listed
+  in the reply's `ignored_args`;
 - `owned_containers`, the exact names of containers the button's command starts
   itself, without the GUI's labels (e.g. a host script that runs `docker run
   --name ...`). Stop and Exit stop them with the GUI's own containers, also
@@ -1006,7 +1017,7 @@ click with a wait without missing events.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /status` | Workspace, image, world, cached roscore/sim state, buttons, tabs, shells, active dialog. |
-| `GET /buttons` | Toolbar buttons with `state` (`red` stopped, `green` running, `yellow` busy, `grey` unavailable), `tooltip`, `runs_on` (`host` or `container`), the log `tab` key, the toolbar `args` the button receives and the resulting `full_command`, plus readiness from the auto-launch estimates: `startup_seconds` (the plan's `duration_seconds`, `null` when the button has none), `started_at`, `ready_at`, `ready_in_s` and `ready` (running and past the estimate). |
+| `GET /buttons` | Toolbar buttons with `state` (`red` stopped, `green` running, `yellow` busy, `grey` unavailable), `tooltip`, `runs_on` (`host` or `container`), the log `tab` key, the toolbar `args` the button receives and the resulting `full_command` (for a start by the user; a remote start adds the button's `agent_args`, listed too), plus readiness from the auto-launch estimates: `startup_seconds` (the plan's `duration_seconds`, `null` when the button has none), `started_at`, `ready_at`, `ready_in_s` and `ready` (running and past the estimate). |
 | `POST /buttons/{key}/click`, `/start`, `/stop` | Press a button. `start`/`stop` are idempotent. Body may contain `args` (`{"anygrasp_mode": "real"}`, selected before the press), `wait_for` (event names), `timeout` and `allow_window`. While headless mode is on, a press that would start a window button is refused with 409 (`"refused": "headless_window"`, nothing is pressed and no `args` are changed); `"allow_window": true` (CLI `--allow-window`) presses anyway and is meant only for when the user explicitly asked to watch the window. Keyed events (`button_state`, `button_ready`, `process_finished`) only match this button; waiting for `button_ready` on a button that is already running and past its estimate returns at once with `already_ready: true`. |
 | `GET /args`, `POST /args` | The launch argument selectors (generic `arg_N` slots from the button profile) and world: `name`, current `value`, `options`, `description`, `option_descriptions`, `scope` (`real`, `sim` or `shared`, see `arg_N_scope`), and applicable `buttons`. `POST` selects values by name (`{"anygrasp_mode": "real", "world": "moelk_tables"}`); unknown names or values are rejected. `invalid` maps choices forbidden by option rules to their reasons, and `POST` rejects them too; `disabled` is the reason a rule or the argument's scope greys out the whole selector (empty otherwise; on the real robot a `sim` argument and in the simulation a `real` one is off), and `POST` refuses to change it. |
 | `GET /features`, `POST /features` | The features of the profile: per group each mode or feature with its class, whether it is on, the options it sets, `missing` options the profile lacks and choices the rules `refused`; the `target` (sim or real), the presets, the loaded `preset` and the options that `differs` from it. `POST {"on": [keys], "off": [keys], "modes": {"group": "mode"}, "options": {...}}` switches features relative to the current state and reports `applied`, `refused`, `missing` and `careful_kept_off` (careful ones stay off on a remote ROS master; an `allow_careful` field is ignored and reported as `ignored`). |

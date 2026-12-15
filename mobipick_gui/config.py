@@ -714,6 +714,8 @@ def _normalize_button_entry(item: dict) -> dict | None:
             if item.get('opens_window') is not None else None
         ),
         'headless_args': normalize_headless_args(item.get('headless_args')),
+        # launch arguments forced when an agent starts the button through the remote control (same shape)
+        'agent_args': normalize_headless_args(item.get('agent_args')),
         # containers the button's command starts itself (no GUI label): Stop and Exit stop them too
         'owned_containers': normalize_name_list(item.get('owned_containers')),
     }
@@ -918,6 +920,9 @@ def _button_entry_for_save(entry: dict) -> dict:
     headless_args = normalize_headless_args(entry.get('headless_args'))
     if headless_args:
         saved['headless_args'] = headless_args
+    agent_args = normalize_headless_args(entry.get('agent_args'))
+    if agent_args:
+        saved['agent_args'] = agent_args
     owned_containers = normalize_name_list(entry.get('owned_containers'))
     if owned_containers:
         saved['owned_containers'] = owned_containers
