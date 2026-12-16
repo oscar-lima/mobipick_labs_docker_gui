@@ -341,3 +341,100 @@ def test_the_users_own_choice_stays_and_other_names_still_move(monkeypatch, tmp_
     finally:
         window.close()
         app.processEvents()
+
+
+# --- from the profile file through the GUI's own button builder to the start command ------------------------------
+
+PROFILE_BUTTONS = {'buttons': [
+    {'key': 'sim', 'kind': 'builtin', 'arg_1_name': 'save_pictures', 'arg_1_options': ['true', 'false'],
+     'arg_1_applies': True},
+    {'key': DEMO, 'kind': 'command', 'command': 'roslaunch demo.launch', 'agent_args': {'save_pictures': 'false'},
+     'arg_1_name': 'save_pictures', 'arg_1_options': ['true', 'false'], 'arg_1_applies': True},
+    # every value differs from the builder's default, so a builder that copies the wrong value is caught
+    {'key': 'valued', 'kind': 'command', 'label': 'Valued', 'action': 'act', 'command': 'roslaunch valued.launch',
+     'tooltip': 'tip', 'requires_roscore': False, 'reuse_tab': True, 'world_arg_name': 'world',
+     'world_config_required': True, 'setup': 'source setup.bash', 'host': True, 'stop_command': 'pkill valued',
+     'log_command': 'tail log', 'pass_ros_master_uri': True, 'service': 'valued_service', 'opens_window': True,
+     'headless_args': {'gui': 'false'}, 'agent_args': {'save_pictures': 'false'}, 'owned_containers': ['valued_one']},
+]}
+
+
+def _profile_window(monkeypatch, tmp_path):
+    """A real window whose buttons come from a profile file, loaded and built the way the GUI does it."""
+    from test_remote_ros_master import _create_window
+    from mobipick_gui.option_rules import parse_option_rules
+    from PyQt5.QtWidgets import QHBoxLayout, QWidget
+
+    app, window = _create_window(monkeypatch, tmp_path)
+    profile = tmp_path / 'demo.yaml'
+    profile.write_text(yaml.safe_dump(PROFILE_BUTTONS))
+    entries = load_button_layout(profile)
+    window._button_layout = entries
+    window._refresh_generic_arg_controls()
+    window._option_rules = parse_option_rules({'rules': []})
+    holder = QWidget()
+    window._build_configurable_buttons(QHBoxLayout(holder), entries=entries)
+    started = []
+    monkeypatch.setattr(window, '_run_config_command', lambda config: started.append(
+        MainWindow._command_with_generic_args(window, config['command'], config,
+                                              str(getattr(window, '_remote_start_client', '') or ''))))
+    return app, window, holder, started
+
+
+def test_a_profile_button_started_by_an_agent_gets_its_agent_args_and_the_users_click_the_dropdown(
+        monkeypatch, tmp_path):
+    app, window, holder, started = _profile_window(monkeypatch, tmp_path)
+    try:
+        window.set_generic_args({'save_pictures': 'true'})   # the user's choice
+        assert window._config_buttons[DEMO]['agent_args'] == {'save_pictures': 'false'}
+        assert MainWindowRemoteAdapter(window)._describe_button(DEMO)['agent_args'] == {'save_pictures': 'false'}
+
+        window._remote_start_client = 'claude-1'              # what press_button_by sets around the click
+        window._button_widgets[DEMO].click()
+        window._remote_start_client = ''
+        window._button_widgets[DEMO].click()                  # the user's own click
+
+        assert started == ["roslaunch demo.launch save_pictures:='false'",
+                           "roslaunch demo.launch save_pictures:='true'"]
+    finally:
+        window.close()
+        holder.deleteLater()
+        app.processEvents()
+
+
+# keys of a profile entry the builder does not copy because nothing reads them from the built buttons: the dropdown
+# texts and old names come from the profile layout itself, a scope that is not set stays unset
+NOT_COPIED_BY_THE_BUILDER = {'arg_N_description', 'arg_N_option_descriptions', 'arg_N_old_names', 'arg_N_scope'}
+
+
+def test_the_button_builder_keeps_every_key_of_a_profile_entry_but_the_named_ones(monkeypatch, tmp_path):
+    import re
+
+    app, window, holder, _started = _profile_window(monkeypatch, tmp_path)
+    try:
+        entry = next(entry for entry in window._button_layout if entry['key'] == DEMO)
+        built = window._config_buttons[DEMO]
+        lost = {re.sub(r'^arg_\d+_', 'arg_N_', name) for name in set(entry) - set(built)}
+        assert lost == NOT_COPIED_BY_THE_BUILDER
+        # a command the profile left out (here RViz's) is marked, so a workspace's own sim command can replace it
+        marks = {entry['key']: entry['command_is_default'] for entry in window._button_layout}
+        assert True in marks.values() and False in marks.values()
+        assert {key: window._config_buttons[key]['command_is_default'] for key in marks} == marks
+    finally:
+        window.close()
+        holder.deleteLater()
+        app.processEvents()
+
+
+def test_the_button_builder_copies_the_profile_values_not_only_the_keys(monkeypatch, tmp_path):
+    app, window, holder, _started = _profile_window(monkeypatch, tmp_path)
+    try:
+        entry = next(entry for entry in window._button_layout if entry['key'] == 'valued')
+        built = window._config_buttons['valued']
+        source = next(button for button in PROFILE_BUTTONS['buttons'] if button['key'] == 'valued')
+        assert set(source) <= set(entry) and set(source) <= set(built)
+        assert {name: built[name] for name in source} == source
+    finally:
+        window.close()
+        holder.deleteLater()
+        app.processEvents()

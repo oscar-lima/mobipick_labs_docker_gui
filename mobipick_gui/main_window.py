@@ -9354,6 +9354,8 @@ CMD ["bash"]
                 'kind': str(entry.get('kind') or entry.get('type') or 'builtin').lower(),
                 'action': entry.get('action') or key,
                 'command': entry.get('command'),
+                # the profile left the command out, so the active workspace's sim command may replace it
+                'command_is_default': bool(entry.get('command_is_default', False)),
                 'tooltip': entry.get('tooltip'),
                 'requires_roscore': bool(entry.get('requires_roscore', True)),
                 'reuse_tab': bool(entry.get('reuse_tab', False)),
@@ -9368,6 +9370,10 @@ CMD ["bash"]
                 'opens_window': entry.get('opens_window'),
                 'headless_args': normalize_headless_args(
                     entry.get('headless_args')
+                ),
+                # forced when an agent starts the button through the remote control (_command_with_generic_args)
+                'agent_args': normalize_headless_args(
+                    entry.get('agent_args')
                 ),
                 'owned_containers': normalize_name_list(
                     entry.get('owned_containers')
