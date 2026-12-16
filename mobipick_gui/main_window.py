@@ -10046,6 +10046,8 @@ CMD ["bash"]
             MainWindow._switch_careful_off(self)
         MainWindow._refresh_headless_for_target(self)
         self._apply_option_rules(notify=True)   # also greys out the arguments whose scope is off now
+        if checked:
+            MainWindow._warn_careful_still_on(self)   # after the rules settled: what could not be switched off
         features_dialog = getattr(self, '_features_dialog', None)
         if features_dialog is not None and features_dialog.isVisible():
             features_dialog.refresh()   # its target and the features greyed out by scope follow the switch
@@ -13114,8 +13116,8 @@ CMD ["bash"]
             MainWindow._show_rule_popup(
                 self,
                 f'Cannot start {self._auto_launch_label()}',
-                'The option rules block these steps:\n'
-                + '\n'.join(lines),
+                'Blocked by the option rules: '
+                + popups.first_and_more(lines),
             )
             self._auto_launch_running = False
             self.set_auto_launch_visual(
@@ -15681,9 +15683,8 @@ CMD ["bash"]
         finally:
             self._applying_option_rules = False
         if notify and switches:
-            MainWindow._show_rule_popup(
-                self, 'Option changed', '.\n'.join(switches) + '.'
-            )
+            # each switch is logged above; a pop-up listing them all grew taller than the screen
+            self._log_info(f'{len(switches)} option(s) changed by the option rules (listed above)')
         MainWindow._refresh_features_controls(self)
 
     def _restore_rule_overridden(self) -> list[str]:
@@ -15918,8 +15919,9 @@ CMD ["bash"]
 
     def _switch_careful_off(self) -> list[str]:
         """On the switch to the real robot: every option a careful feature or mode set (e.g. carried over from the sim)
-        goes to its off value, each logged and listed in one non-modal note; a tick in the Features window switches one
-        on again there. Returns the messages."""
+        goes to its off value, each logged, plus one summary line; no pop-up (off is the safe state, and a list of them
+        grew taller than the screen). A tick in the Features window switches one on again there. Returns the
+        messages."""
         features = getattr(self, '_features', None)
         if not features:
             return []
@@ -15936,16 +15938,47 @@ CMD ["bash"]
         for message in messages:
             self._log_info(f'real robot: {message}')
         if messages:
-            MainWindow._show_careful_notice(self, 'on the real robot careful features start off; switched off: '
-                                            + '; '.join(messages) + '. A tick in the Features window (it asks first) '
-                                            'switches one on again')
+            self._log_info(f'{len(messages)} careful option(s) switched off for the real robot; a tick in the Features '
+                           'window (it asks first) switches one on again')
         return messages
 
-    def _show_careful_notice(self, reason: str) -> None:
-        """Show a careful-feature note in a top-level window without a parent: it moves independently of the main
-        window and blocks nothing."""
-        box = QMessageBox(QMessageBox.Warning, 'Careful feature on the real robot', reason[:1].upper() + reason[1:] + '.',
-                          QMessageBox.Ok, None)
+    def _careful_still_on(self, *, world: bool = False) -> list[str]:
+        """``name=value (careful: owner)`` for every option whose current value a careful feature or mode sets, e.g.
+        one whose off value is not in its dropdown or one without an off value: the switch to the real robot could
+        not turn it off. ``world`` picks the world selector alone instead of the other options (the careful switch
+        never moves the world)."""
+        features = getattr(self, '_features', None)
+        if not features:
+            return []
+        owners = feature_sets.careful_option_values(features, set())
+        return [f'{entry["name"]}={entry["value"]} (careful: {owner})' for entry in self.generic_args()
+                if (entry['slot'] == 'world') == world
+                and (owner := owners.get((entry['name'], str(entry['value'])))) is not None]
+
+    def _warn_careful_still_on(self) -> list[str]:
+        """After the switch to the real robot: log every careful value that is still on and, when an option other
+        than the world is one, say so in a short pop-up (the names are in the log; the world is logged only).
+        Returns the options counted in the pop-up."""
+        still_on = MainWindow._careful_still_on(self)
+        for line in still_on + MainWindow._careful_still_on(self, world=True):
+            self._log_info(f'real robot: careful value still on: {line}')
+        if still_on:
+            count = len(still_on)
+            MainWindow._show_careful_notice(
+                self, f'{count} careful option{"s are" if count > 1 else " is"} still ON for the real robot. '
+                      'Names are in the log.')
+        return still_on
+
+    def _show_careful_notice(self, text: str) -> None:
+        """Show a short careful-feature note in a top-level window without a parent: it moves independently of the
+        main window and blocks nothing. A note still open from an earlier switch is replaced."""
+        old = getattr(self, '_careful_notice', None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:   # already deleted (WA_DeleteOnClose)
+                pass
+        box = QMessageBox(QMessageBox.Warning, 'Careful feature on the real robot', text, QMessageBox.Ok, None)
         box.setWindowModality(Qt.NonModal)
         box.setAttribute(Qt.WA_DeleteOnClose)
         self._careful_notice = box

@@ -26,11 +26,11 @@ PRESET = {'name': 'sim-full', 'description': 'all on', 'target': 'sim',
           'options': {'cable_monitor': 'true'}}
 
 
-def _window(monkeypatch, tmp_path, rules=None):
+def _window(monkeypatch, tmp_path, rules=None, features=None):
     app, window = _create_window(monkeypatch, tmp_path)
     profile = tmp_path / 'demo.yaml'
     profile.write_text('buttons: []\n')
-    (tmp_path / 'demo_features.yaml').write_text(yaml.safe_dump(FEATURES))
+    (tmp_path / 'demo_features.yaml').write_text(yaml.safe_dump(features or FEATURES))
     (tmp_path / 'demo_presets').mkdir()
     (tmp_path / 'demo_presets' / 'sim-full.yaml').write_text(yaml.safe_dump(PRESET))
     monkeypatch.setattr(MainWindow, '_resolved_button_config_path', lambda self: profile)
@@ -40,6 +40,20 @@ def _window(monkeypatch, tmp_path, rules=None):
     MainWindow._load_features(window)
     window._option_rules = parse_option_rules(rules or {'rules': []})
     return app, window
+
+
+def _record_log(monkeypatch, window):
+    """The GUI log's INFO lines (their details) written from now on."""
+    logged = []
+    original = MainWindow._log_info
+    monkeypatch.setattr(window, '_log_info', lambda details: (logged.append(details), original(window, details)))
+    return logged
+
+
+def _careful_boxes(app):
+    """The careful-feature pop-ups that are open."""
+    return [widget for widget in app.topLevelWidgets()
+            if widget.isVisible() and widget.windowTitle() == 'Careful feature on the real robot']
 
 
 def _values(window):
@@ -294,20 +308,125 @@ def test_switching_to_the_real_robot_switches_careful_values_from_the_sim_off(mo
     from PyQt5.QtCore import Qt
     monkeypatch.setattr('mobipick_gui.main_window.save_user_config_update', lambda updates: {})
     app, window = _window(monkeypatch, tmp_path)
+    logged = _record_log(monkeypatch, window)
     try:
         window.set_generic_args({'skip_untangle': 'true', 'box_padding': '0.005', 'align_jaw': 'true',
                                  'cable_monitor': 'true'})   # the sim: careful ones on
         window.remote_master_checkbox.setChecked(True)
         assert _values(window) == {'skip_untangle': 'false', 'align_jaw': 'true', 'narrow_side': _values(window)[
             'narrow_side'], 'box_padding': '0.01', 'cable_monitor': 'true'}   # safe ones and plain options stay
-        assert 'box_padding=0.005 switched to 0.01 (careful: padding)' in window._careful_notice.text()
-        note = window._careful_notice
-        assert note.parent() is None and note.windowModality() == Qt.NonModal and note.isVisible()
-        assert 'careful features start off' in note.text() and 'Features window' in note.text()
-        note.close()
+        # off is the safe state: no pop-up, every switch and one summary line in the log
+        assert _careful_boxes(app) == [] and getattr(window, '_careful_notice', None) is None
+        assert 'real robot: box_padding=0.005 switched to 0.01 (careful: padding)' in logged
+        assert 'real robot: skip_untangle=true switched to false (careful: cable_aware)' in logged
+        assert any(line.startswith('2 careful option(s) switched off for the real robot') for line in logged)
+        assert not any('still on' in line for line in logged)
 
         window.remote_master_checkbox.setChecked(False)   # back to the sim: nothing switches on by itself
         assert _values(window)['box_padding'] == '0.01' and _values(window)['skip_untangle'] == 'false'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_careful_value_the_switch_cannot_turn_off_gets_one_short_pop_up(monkeypatch, tmp_path):
+    from PyQt5.QtCore import Qt
+    monkeypatch.setattr('mobipick_gui.main_window.save_user_config_update', lambda updates: {})
+    app, window = _window(monkeypatch, tmp_path)
+    # the box padding dropdown has no off value (0.01) to switch to
+    window._button_layout = [dict(LAYOUT[0], arg_4_options=['0.005'])]
+    window._refresh_generic_arg_controls()
+    logged = _record_log(monkeypatch, window)
+    try:
+        window.set_generic_args({'skip_untangle': 'true', 'box_padding': '0.005'})
+        window.remote_master_checkbox.setChecked(True)
+        assert _values(window)['skip_untangle'] == 'false' and _values(window)['box_padding'] == '0.005'
+        assert 'real robot: careful value still on: box_padding=0.005 (careful: padding)' in logged
+        boxes = _careful_boxes(app)
+        assert len(boxes) == 1 and boxes[0] is window._careful_notice
+        note = boxes[0]
+        assert note.parent() is None and note.windowModality() == Qt.NonModal
+        assert note.text() == '1 careful option is still ON for the real robot. Names are in the log.'
+        assert len(note.text().splitlines()) <= 3
+
+        # going back to the sim gives no pop-up, also with the careful value still on
+        window._careful_notice.close()
+        app.processEvents()
+        window.remote_master_checkbox.setChecked(False)
+        app.processEvents()
+        assert _careful_boxes(app) == []
+
+        # a second switch replaces the note instead of stacking a second one
+        window.remote_master_checkbox.setChecked(True)
+        app.processEvents()
+        window.remote_master_checkbox.setChecked(False)
+        window.remote_master_checkbox.setChecked(True)
+        app.processEvents()
+        assert len(_careful_boxes(app)) == 1
+        window._careful_notice.close()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_careful_mode_value_without_an_off_value_counts_as_still_on(monkeypatch, tmp_path):
+    import copy
+    monkeypatch.setattr('mobipick_gui.main_window.save_user_config_update', lambda updates: {})
+    features = copy.deepcopy(FEATURES)
+    hack = next(mode for mode in features['groups'][0]['modes'] if mode['key'] == 'hack')
+    del hack['sets']['skip_untangle']   # the default mode no longer names an off value for it
+    app, window = _window(monkeypatch, tmp_path, features=features)
+    logged = _record_log(monkeypatch, window)
+    try:
+        window.set_generic_args({'skip_untangle': 'true', 'box_padding': '0.005'})
+        window.remote_master_checkbox.setChecked(True)
+        assert _values(window)['box_padding'] == '0.01' and _values(window)['skip_untangle'] == 'true'
+        assert 'real robot: careful value still on: skip_untangle=true (careful: cable_aware)' in logged
+        assert [box.text() for box in _careful_boxes(app)] == [
+            '1 careful option is still ON for the real robot. Names are in the log.']
+        window._careful_notice.close()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_two_careful_values_still_on_are_counted_in_the_plural(monkeypatch, tmp_path):
+    import copy
+    monkeypatch.setattr('mobipick_gui.main_window.save_user_config_update', lambda updates: {})
+    features = copy.deepcopy(FEATURES)
+    hack = next(mode for mode in features['groups'][0]['modes'] if mode['key'] == 'hack')
+    del hack['sets']['skip_untangle']   # no off value for the mode
+    app, window = _window(monkeypatch, tmp_path, features=features)
+    window._button_layout = [dict(LAYOUT[0], arg_4_options=['0.005'])]   # nor for the box padding dropdown
+    window._refresh_generic_arg_controls()
+    try:
+        window.set_generic_args({'skip_untangle': 'true', 'box_padding': '0.005'})
+        window.remote_master_checkbox.setChecked(True)
+        assert [box.text() for box in _careful_boxes(app)] == [
+            '2 careful options are still ON for the real robot. Names are in the log.']
+        window._careful_notice.close()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_careful_world_is_logged_but_gets_no_pop_up(monkeypatch, tmp_path):
+    import copy
+    monkeypatch.setattr('mobipick_gui.main_window.save_user_config_update', lambda updates: {})
+    features = copy.deepcopy(FEATURES)
+    padding = next(feature for group in features['groups'] for feature in group.get('features', [])
+                   if feature['key'] == 'padding')
+    padding['on']['world'], padding['off']['world'] = 'moelk_tables', 'cic_tables'
+    app, window = _window(monkeypatch, tmp_path, features=features)
+    logged = _record_log(monkeypatch, window)
+    try:
+        combo = window.world_combo
+        combo.setCurrentIndex(combo.findText('moelk_tables'))
+        window.set_generic_args({'box_padding': '0.005'})
+        window.remote_master_checkbox.setChecked(True)
+        assert window._current_world() == 'moelk_tables' and _values(window)['box_padding'] == '0.01'
+        assert 'real robot: careful value still on: world=moelk_tables (careful: padding)' in logged
+        assert _careful_boxes(app) == []
     finally:
         window.close()
         app.processEvents()

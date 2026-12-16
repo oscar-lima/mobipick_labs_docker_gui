@@ -54,6 +54,14 @@ def _record_popups(monkeypatch) -> list:
     return popups
 
 
+def _record_log(monkeypatch, window) -> list:
+    """The GUI log's INFO lines (their details) written from now on."""
+    logged = []
+    original = MainWindow._log_info
+    monkeypatch.setattr(window, '_log_info', lambda details: (logged.append(details), original(window, details)))
+    return logged
+
+
 def test_only_rule_invalidates_other_options_while_condition_holds():
     rules = parse_option_rules(REAL_ROBOT_RULES)
 
@@ -122,11 +130,12 @@ def test_rules_file_is_found_beside_the_button_profile(tmp_path):
     assert len(load_option_rules(profile).rules) == 5
 
 
-def test_remote_master_switches_all_robot_options_in_one_warning(
+def test_remote_master_switches_all_robot_options_logs_them_without_a_pop_up(
     monkeypatch, tmp_path
 ):
     popups = _record_popups(monkeypatch)
     app, window = _create_window(monkeypatch, tmp_path)
+    logged = _record_log(monkeypatch, window)
     try:
         window._option_rules = load_option_rules(None)
         disc = QComboBox(window)
@@ -144,12 +153,13 @@ def test_remote_master_switches_all_robot_options_in_one_warning(
         assert window._current_world() == 'cic_tables'
         assert disc.currentText() == 'cpu'
         assert anygrasp.currentText() == 'real'
-        assert len(popups) == 1
+        assert popups == []   # the switches go to the log, one line each plus a summary
         assert all(
-            value in popups[0][1]
+            any(line.startswith(value) for line in logged)
             for value in ('world=moelk_tables', 'disc_mode=mockup',
                           'anygrasp_mode=mockup')
         )
+        assert '3 option(s) changed by the option rules (listed above)' in logged
         assert not disc.model().item(0).isEnabled()
         assert not anygrasp.model().item(0).isEnabled()
         with pytest.raises(ValueError, match='invalid'):
@@ -162,6 +172,7 @@ def test_remote_master_switches_all_robot_options_in_one_warning(
 def test_remote_master_makes_moelk_tables_invalid(monkeypatch, tmp_path):
     popups = _record_popups(monkeypatch)
     app, window = _create_window(monkeypatch, tmp_path)
+    logged = _record_log(monkeypatch, window)
     try:
         window._option_rules = parse_option_rules(REAL_ROBOT_RULES)
         combo = window.world_combo
@@ -171,8 +182,8 @@ def test_remote_master_makes_moelk_tables_invalid(monkeypatch, tmp_path):
         window.remote_master_checkbox.setChecked(True)
 
         assert window._current_world() == 'cic_tables'
-        assert len(popups) == 1
-        assert 'switched to cic_tables' in popups[0][1]
+        assert popups == []
+        assert any('switched to cic_tables' in line for line in logged)
         assert not moelk.isEnabled()
         assert 'cic_tables' in moelk.toolTip()
         world = next(e for e in window.generic_args() if e['name'] == 'world')
@@ -268,6 +279,118 @@ def test_auto_launch_refuses_steps_the_rules_block(monkeypatch, tmp_path):
         window._auto_launch_running = False
         window.close()
         app.processEvents()
+
+
+def test_auto_launch_refusal_names_the_first_blocked_step_and_counts_the_rest(monkeypatch, tmp_path):
+    """Many blocked steps: the pop-up stays a couple of lines, the log holds every step."""
+    popups = _record_popups(monkeypatch)
+    app, window = _create_window(monkeypatch, tmp_path)
+    logged = _record_log(monkeypatch, window)
+    try:
+        window._option_rules = parse_option_rules({'rules': [BRINGUP_FIRST]})
+        monkeypatch.setattr(window, '_is_button_running', lambda key: False)
+        monkeypatch.setattr(window, '_confirm_workspace_mismatch_warning', lambda _label: True)
+        monkeypatch.setattr(window, '_start_dependency_launch', lambda *_args: None)
+        monkeypatch.setattr(window, '_schedule_recording_after_launch', lambda: None)
+        window.remote_master_checkbox.setChecked(True)
+        popups.clear()
+        keys = ['rviz', 'rqt', 'disc', 'anygrasp']
+        window._launch_plan = {'mode': 'advanced', 'processes': [{'button': key} for key in keys]}
+
+        window._on_auto_launch_toggle_clicked()
+
+        (title, text), = popups
+        assert title.startswith('Cannot start')
+        assert len(text.splitlines()) <= 3
+        assert text.startswith('Blocked by the option rules: RViz: start tables_demo_bringup first')
+        assert text.endswith('\n3 more in the log.')
+        refusal = next(line for line in logged if line.startswith('auto launch not started'))
+        assert refusal.count('start tables_demo_bringup first') == 4
+    finally:
+        window._auto_launch_running = False
+        window.close()
+        app.processEvents()
+
+
+def test_start_reminders_write_out_the_first_and_every_safety_notice_and_count_the_rest(monkeypatch, tmp_path):
+    """The reminder window stays short; a notice naming the e-stop or a motion is never the one counted."""
+    popups = _record_popups(monkeypatch)
+    app, window = _create_window(monkeypatch, tmp_path)
+    logged = _record_log(monkeypatch, window)
+    try:
+        def reminder(notice, clipboard):
+            return {'when': {'remote_master': True}, 'remind_start': ['tables_demo_bringup'],
+                    'notice': notice, 'clipboard': clipboard}
+        window._option_rules = parse_option_rules({'rules': [
+            SNAPSHOT_REMINDER,
+            reminder('Run the alias camera_watchdog on the robot PC.', 'camera_watchdog'),
+            reminder('The arm moves to its home pose at start: keep the e-stop in hand.', ''),
+            reminder('Run the alias disc_keyframe on the robot PC.', 'disc_keyframe'),
+        ]})
+        window.remote_master_checkbox.setChecked(True)
+        app.clipboard().setText('before')
+
+        window._show_start_reminders('tables_demo_bringup')
+
+        dialog = window._start_reminder_dialog
+        assert popups == [] and dialog.isVisible() and dialog.parent() is None and not dialog.isModal()
+        assert len(dialog.items()) == 4
+        assert [item[1] for item in dialog.shown()] == [
+            'launch rgbd_snapshot_server.py on the real robot',
+            'The arm moves to its home pose at start: keep the e-stop in hand.']
+        assert dialog.more_text() == '2 more in the log.'
+        assert sum(line.startswith('tables_demo_bringup reminder: ') for line in logged) == 4
+        # every reminder keeps its copy button, also the counted ones; nothing is copied unasked
+        assert app.clipboard().text() == 'before'
+        dialog.copy_button('camera_watchdog').click()
+        assert app.clipboard().text() == 'camera_watchdog'
+        assert dialog.copy_button('disc_keyframe') is not None
+        # a later reminder rebuilds the window and keeps what was copied
+        window._option_rules.rules.append(parse_option_rules({'rules': [
+            reminder('Run the alias pick_log on the robot PC.', 'pick_log')]}).rules[0])
+        window._show_start_reminders('tables_demo_bringup')
+        assert dialog.more_text() == '3 more in the log.'
+        assert dialog.copy_button('camera_watchdog').text() == 'Copied "camera_watchdog"'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_counted_reminders_with_the_same_clipboard_text_share_one_copy_button(monkeypatch, tmp_path):
+    from PyQt5.QtWidgets import QPushButton
+    from mobipick_gui.start_reminders import StartReminderDialog
+
+    app, window = _create_window(monkeypatch, tmp_path)
+    dialog = StartReminderDialog(None)
+    try:
+        dialog.add('tables_demo_bringup', 'Run the alias camera_watchdog on the robot PC.', 'camera_watchdog')
+        dialog.add('tables_demo_bringup', 'Run the alias pick_log on the robot PC.', 'pick_log')
+        dialog.add('disc_ros', 'Also run pick_log after the DISC start.', 'pick_log')
+
+        def copy_texts(layout):
+            texts = []
+            for index in range(layout.count()):
+                item = layout.itemAt(index)
+                if item.layout() is not None:
+                    texts += copy_texts(item.layout())
+                elif isinstance(item.widget(), QPushButton):
+                    texts.append(item.widget().text())
+            return texts
+
+        assert dialog.more_text() == '2 more in the log.'
+        assert copy_texts(dialog._rows) == ['Copy "camera_watchdog"', 'Copy "pick_log"']
+    finally:
+        dialog.close()
+        window.close()
+        app.processEvents()
+
+
+def test_a_safety_notice_names_the_e_stop_or_a_motion():
+    from mobipick_gui.start_reminders import is_safety_notice
+
+    assert is_safety_notice('Keep the E-stop in hand.') and is_safety_notice('the estop must be within reach')
+    assert is_safety_notice('The arm moves at start.') and is_safety_notice('robot motion follows')
+    assert not is_safety_notice('Run the alias camera_watchdog.') and not is_safety_notice('it removes old logs')
 
 
 def test_blocked_auto_launch_step_is_never_marked_ready(monkeypatch, tmp_path):
@@ -635,6 +758,7 @@ def test_load_with_a_remembered_preset_keeps_the_saved_choices(monkeypatch, tmp_
 def test_unticking_the_remote_master_gives_back_the_world_a_rule_moved_off(monkeypatch, tmp_path):
     popups = _record_popups(monkeypatch)
     app, window = _create_window(monkeypatch, tmp_path)
+    logged = _record_log(monkeypatch, window)
     try:
         window._option_rules = parse_option_rules(REAL_ROBOT_RULES)
         window._rule_overridden = {}
@@ -647,7 +771,8 @@ def test_unticking_the_remote_master_gives_back_the_world_a_rule_moved_off(monke
         window.remote_master_checkbox.setChecked(False)
 
         assert window._current_world() == 'moelk_tables'
-        assert 'world=cic_tables switched back to moelk_tables' in popups[-1][1]
+        assert popups == []
+        assert any('world=cic_tables switched back to moelk_tables' in line for line in logged)
         assert window._rule_overridden == {}
     finally:
         window.close()

@@ -755,8 +755,9 @@ rules:
 argument name; `when` can also read `remote_master` and
 `running.<button key>`. Every condition of a rule must hold. Invalid options
 are greyed out with the reason as tooltip. A selection that becomes invalid
-switches to the first valid option; when the user's own change (a dropdown or
-the remote master checkbox) caused it, a non-modal popup explains it. Once no
+switches to the first valid option and the log says so, one line per switch;
+when the user's own change (a dropdown or the remote master checkbox) caused it,
+a summary line counts them (no popup: a list of switches does not fit one). Once no
 rule forbids the old selection any more (e.g. the remote master checkbox is
 switched off again), it comes back, so a real-robot round trip leaves the
 simulation as it was; a dropdown whose value changed while the rule held (by
@@ -766,12 +767,17 @@ these old selections in memory only: a restart forgets them.
 stopping them) with a popup. Pressing Auto Launch checks every step first,
 treating the run's own steps as running (so a rule waiting for a step of
 the same run passes), and refuses the whole run with a popup when any step
-stays blocked. A step still blocked when its turn comes is logged and never
+stays blocked; the popup names the first blocked step and counts the rest,
+which the log lists. A step still blocked when its turn comes is logged and never
 marked ready. `POST /args` rejects invalid values and a button press returns
 `accepted: false` with the rule's reason instead of opening a popup.
 `remind_start` does not refuse anything: when a named toolbar button starts
-(by click, remote control or Auto Launch) the GUI logs the `notice`, shows it
-in an information popup and copies `clipboard`, if set, to the clipboard.
+(by click, remote control or Auto Launch) the GUI logs the `notice` and shows
+it in one non-modal "Start reminders" window shared by all starts, with a
+button that copies `clipboard`, if set (nothing is copied unasked). The window
+writes out the first notice and every notice that names the e-stop or a robot
+motion; it counts the others ("N more in the log") and keeps their copy
+buttons.
 `start_args` adds `name:=value` launch arguments to a command button while
 its rule holds, after the toolbar arguments, so one button runs correctly in
 simulation and on the real robot. The arguments are read when the button
@@ -834,9 +840,12 @@ holds for single options: `POST /args` refuses such a value (HTTP 400, nothing
 selected), and the toolbar and Advanced Launch Options dropdowns grey it out,
 with the reason in its tooltip. When **Use remote ROS master** gets checked,
 every option a careful feature or mode set (for example carried over from the
-sim) goes back to its off value; each switch is logged and listed in a note that
-moves on its own and blocks nothing. The option rules still have the last word. The Features dialog is a top-level
-window of its own, so it can be moved aside from the main window.
+sim) goes back to its off value; each switch is logged, plus one summary line,
+and no popup opens (off is the safe state). A careful value still on after the
+switch (its off value is not among the dropdown's options, or a careful mode's
+option has no off value) is logged by name, and a short note that moves on its
+own and blocks nothing says how many there are. The option rules still have
+the last word. The Features dialog is a top-level window of its own, so it can be moved aside from the main window.
 
 Without a remembered preset, loading the GUI moves the saved choices to the
 values of the `prefer` rules that hold (and logs each move), so an older saved

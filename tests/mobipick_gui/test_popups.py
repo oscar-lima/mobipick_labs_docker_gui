@@ -132,3 +132,9 @@ def test_a_launch_option_rule_notice_opens_in_its_own_window():
     box, = popups.open_boxes()
     assert box.parent() is None and not box.isModal() and box.isVisible()
     assert box.text() == 'gzclient needs the sim.'
+
+
+def test_first_and_more_keeps_a_list_to_two_lines():
+    assert popups.first_and_more([]) == ''
+    assert popups.first_and_more(['a']) == 'a'
+    assert popups.first_and_more(['a', 'b', 'c']) == 'a\n2 more in the log.'

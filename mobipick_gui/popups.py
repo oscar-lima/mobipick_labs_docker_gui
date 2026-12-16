@@ -31,6 +31,15 @@ def _forget(box: QMessageBox) -> None:
         _open_boxes.remove(box)
 
 
+def first_and_more(lines: list[str]) -> str:
+    """Pop-up text for a list: the first item and how many more the log holds (a pop-up is a couple of short lines;
+    the caller logs the whole list)."""
+    if not lines:
+        return ''
+    more = len(lines) - 1
+    return lines[0] + (f'\n{more} more in the log.' if more else '')
+
+
 def show_box(icon, title: str, text: str, buttons=QMessageBox.Ok, default_button=QMessageBox.NoButton) -> QMessageBox:
     """Open a message box with ``icon`` that does not block (see the module text) and return it."""
     app = QApplication.instance()
