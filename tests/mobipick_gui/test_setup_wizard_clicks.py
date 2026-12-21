@@ -214,6 +214,31 @@ def test_new_workspace_becomes_active_when_the_user_asks_for_it(scripted):
     assert driver.window._selected_image == DEV
 
 
+@pytest.mark.parametrize('same_as_login', [True, False], ids=['login-name', 'another-name'])
+def test_containers_run_as_the_host_user_chosen_in_the_wizard(scripted, tmp_path, same_as_login):
+    driver, docker = scripted()
+    login = CONFIG['process']['compose_run_env']['MOBIPICK_HOST_USER']
+    name = login if same_as_login else 'someone_else'
+    driver.wizard.host_user_edit.setText(name)
+    _choose(driver)
+    driver.start_setup()
+    driver.wait_for_setup()
+
+    assert 'Setup finished successfully.' in driver.summary(), driver.progress_text()
+    # the simulation and the tools start later with the saved profile
+    profile = next(p for p in _saved_settings(tmp_path)['images']['profiles'] if p.get('ref') == DEV)
+    assert profile['user'] == ('host' if same_as_login else name), 'the login name is not written into the settings'
+    assert driver.window._image_container_user(DEV) == name
+
+
+def test_display_access_goes_to_the_login_user_when_the_host_does_not_know_the_container_user(monkeypatch):
+    window = MainWindow.__new__(MainWindow)
+    login = getpass.getuser()
+    for container_user, principal in (('no_such_user_here', login), ('root', 'root'), (login, login)):
+        monkeypatch.setattr(window, '_image_container_user', lambda user=container_user: user)
+        assert window._display_access_user() == principal
+
+
 # ---- buttons
 
 def test_back_and_next_are_grey_only_while_the_setup_runs(scripted):

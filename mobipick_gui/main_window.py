@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import copy
+import getpass
 import html
 import json
 import math
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -8239,6 +8241,18 @@ class MainWindow(QMainWindow):
             return 'Choose the Docker image used to build the source workspace.'
         return ''
 
+    @staticmethod
+    def _custom_image_user(host_user: str) -> str:
+        """The profile user of an image built for ``host_user``.
+
+        ``host`` stands for the login user and keeps the settings portable;
+        any other name exists only in that image and must be saved with it.
+        """
+        login = str(
+            CONFIG['process']['compose_run_env'].get('MOBIPICK_HOST_USER', '')
+        ).strip()
+        return 'host' if host_user == login else host_user
+
     def _custom_image_profile(self, selection: SetupWizardSelection) -> dict:
         compatible = (
             [selection.compatible_workspace]
@@ -8247,7 +8261,7 @@ class MainWindow(QMainWindow):
         )
         return {
             'ref': selection.target_image,
-            'user': 'host',
+            'user': self._custom_image_user(selection.host_user),
             'supports_host_workspaces': True,
             'compatible_workspaces': compatible,
             'description': (
@@ -14380,6 +14394,19 @@ CMD ["bash"]
 
     # ---------- Sim control ----------
 
+    def _display_access_user(self) -> str:
+        """The host user to open the X display for.
+
+        xhost only knows users of this host. A container user with another
+        name shares the login user's UID, so that user gets the access.
+        """
+        user = self._image_container_user() or 'root'
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            return getpass.getuser()
+        return user
+
     def _grant_x(
         self,
         source: str,
@@ -14417,7 +14444,7 @@ CMD ["bash"]
             return True
         if not self._xhost_sources:
             return True
-        self._xhost_principal = self._image_container_user() or 'root'
+        self._xhost_principal = self._display_access_user()
         self._xhost_grant_pending = True
 
         def granted() -> None:

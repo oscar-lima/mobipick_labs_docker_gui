@@ -56,13 +56,24 @@ case "$1 $2" in
         log "pull $2"; step pull; available "$2" || exit 1
         echo "Status: Downloaded newer image for $2"; exit 0 ;;
     "build "*)
-        context="${*: -1}"; tag=""
-        while [ $# -gt 0 ]; do [ "$1" = -t ] && tag="$2"; shift; done
+        context="${*: -1}"; tag=""; user=""
+        while [ $# -gt 0 ]; do
+            [ "$1" = -t ] && tag="$2"
+            case "$1" in USER=*) user="${1#USER=}" ;; esac
+            shift
+        done
         log "build $tag"; step build
         available "$(sed -n 's/^FROM //p' "$context/Dockerfile")" || exit 1
-        add "$tag"; exit 0 ;;
+        add "$tag"; echo "$user" > "$state/user-${tag##*:}"; exit 0 ;;
     "compose run")
         log "install $MOBIPICK_IMAGE"; step install; available "$MOBIPICK_IMAGE" || exit 1
+        users="$state/user-${MOBIPICK_IMAGE##*:}"
+        if [ "$MOBIPICK_CONTAINER_USER" != root ] && [ -e "$users" ] \
+                && ! grep -qxF -- "$MOBIPICK_CONTAINER_USER" "$users"; then
+            echo "Error response from daemon: unable to find user $MOBIPICK_CONTAINER_USER:" \
+                "no matching entries in passwd file" >&2
+            exit 1
+        fi
         echo "Built and sourced"; exit 0 ;;
 esac
 log "other $*"
