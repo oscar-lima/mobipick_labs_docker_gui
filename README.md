@@ -13,10 +13,10 @@ Related project and distribution links:
 
 This README is developer documentation for maintaining and extending the
 application. User-facing button and menu documentation lives in the
-[`gui_user_documentation.md`](mobipick_gui/resources/gui_user_documentation.md)
+[`gui_user_documentation.md`](https://github.com/oscar-lima/mobipick_labs_docker_gui/blob/devel/mobipick_gui/resources/gui_user_documentation.md)
 resource and is rendered in the application from **Help > Documentation**.
 
-<img src="doc/mobipick_labs_docker_gui.png" alt="mobipick tables sim and real" width="420">
+<img src="https://raw.githubusercontent.com/oscar-lima/mobipick_labs_docker_gui/devel/doc/mobipick_labs_docker_gui.png" alt="mobipick tables sim and real" width="420">
 
 ## Repository layout
 
@@ -1273,7 +1273,7 @@ which do not travel over the application's D-Bus connection. Xorg uses
 Recreate already-running GUI containers and terminals after upgrading so they
 start with the updated entrypoint and privilege-drop helper.
 
-See [Wayland and RViz troubleshooting](doc/wayland-rviz-troubleshooting.md) for
+See [Wayland and RViz troubleshooting](https://github.com/oscar-lima/mobipick_labs_docker_gui/blob/devel/doc/wayland-rviz-troubleshooting.md) for
 display and OpenGL diagnostics, including the Mesa loader/code 139 failure.
 
 ## Remote ROS master mode
@@ -1450,7 +1450,7 @@ a recoverable state.
   `supports_host_workspaces`.
 - If RViz or Gazebo windows do not open, inspect the detected display variables,
   Docker GPU access, and OpenGL renderer. See
-  [Wayland and RViz troubleshooting](doc/wayland-rviz-troubleshooting.md).
+  [Wayland and RViz troubleshooting](https://github.com/oscar-lima/mobipick_labs_docker_gui/blob/devel/doc/wayland-rviz-troubleshooting.md).
 - If recordings produce no MP4, inspect the session `ffmpeg.log` and the
   configured display/resolution.
 - If window layout replay does nothing on X11, install `wmctrl` and `xprop` and
