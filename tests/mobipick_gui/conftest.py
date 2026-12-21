@@ -38,6 +38,16 @@ os.environ['XDG_CONFIG_HOME'] = TEST_CONFIG_HOME
 gc.disable()
 
 
+def pytest_collection_modifyitems(items):
+    """Run the setup wizard's click-throughs first.
+
+    They wait inside real pop-ups, and such a wait delivers everything the closed windows of earlier tests left
+    pending in the shared QApplication: calls into destroyed windows (a crash), a pending ``quit`` (the pop-up returns
+    at once, as if cancelled) and application-modal "Shutting Down" boxes (they block the clicks).
+    """
+    items.sort(key=lambda item: item.path.name != 'test_setup_wizard_clicks.py')
+
+
 @pytest.fixture(autouse=True)
 def _no_desktop_glow(monkeypatch):
     """Never style the real dock icon from a test.

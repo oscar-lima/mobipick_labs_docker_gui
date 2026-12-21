@@ -274,11 +274,39 @@ Current coverage includes:
 - configuration loading and writable user config paths;
 - workspace registry, switching, import/export, and image/workspace matching;
 - setup wizard and custom image profile persistence;
+- whole click-throughs of the setup wizard, with a scripted `docker`;
 - remote ROS master behavior;
 - Auto Launch and recording state transitions;
 - menu-only status/image controls and menu tooltips;
 - bug report formatting;
 - documentation dialog rendering and keyword search.
+
+### Clicking through the setup wizard
+
+`tests/mobipick_gui/test_setup_wizard_clicks.py` opens the setup wizard from
+the real main window and clicks its real buttons, from the first page to
+Finish Setup. `wizard_driver.py` beside it holds the reusable parts:
+`WizardDriver` presses buttons with mouse events, answers pop-ups by title and
+fails on a hidden or greyed-out button or an unexpected pop-up;
+`ScriptedDocker` stands in for `docker`, with a chosen set of local and
+published images. When the wizard changes, add the new path there:
+
+```python
+driver, docker = scripted()              # a new machine without images
+_choose(driver, dev=False)               # tick the steps, click to the last page
+driver.start_setup()
+driver.wait_for_setup()
+assert docker.setup_calls() == [...]     # the pulls, builds and installs it ran
+```
+
+The same clicks can run against the real Docker. This is off by default, as
+each of its two variants builds a whole source workspace:
+
+```bash
+MOBIPICK_GUI_WIZARD_LIVE=1 pytest tests/mobipick_gui/test_setup_wizard_clicks.py -k live -s
+```
+
+It uses a temporary folder and a throw-away image and removes both afterwards.
 
 ## Packaging
 
