@@ -16271,10 +16271,10 @@ CMD ["bash"]
             if after.get(name) != value:
                 refused[name] = {'value': value, 'reason': f'the option rules switched it to {after.get(name)}'}
         self._feature_preset = preset
+        refused_text = ', '.join(f"{n}={r['value']} ({r['reason']})" for n, r in refused.items())
         summary = (
             f'{source}: {"preset " + preset if preset else "features"} set {len(applied)} option(s)'
-            + (f', refused {", ".join(f"{n}={r["value"]} ({r["reason"]})" for n, r in refused.items())}'
-               if refused else '')
+            + (f', refused {refused_text}' if refused else '')
             + (f', careful kept off on the real robot: {", ".join(careful_off)}' if careful_off else '')
             + (f', not in this profile: {", ".join(missing)}' if missing else '')
             + (f', left as the user chose (an agent\'s start sets it itself): '
