@@ -183,20 +183,12 @@ The application targets Linux desktops with X11 or Wayland.
   - `graphviz` for workspace graph rendering.
   - `ffmpeg` for Auto Launch screen recording.
 
-Common Ubuntu setup:
-
-Use **Tools > Setup Wizard** and copy the Host Dependencies script. The script
-is interactive: before each major step it explains what will run, why it is
-needed, prints the commands, and asks for `y/N` confirmation. The guarded steps
-install apt prerequisites, replace the Docker apt repository key/source, verify
-Docker package candidates, install Docker Engine and the Compose plugin,
-install selected optional tools, restart Docker services, configure docker
-group access, and test Docker with both `sudo` and the current user.
-On GNOME Wayland, the same dependency step includes the one-time bundled
-window-extension install command and reminds the user to log out and back in.
-
-Log out and back in after changing Docker group membership, or start a shell
-with `newgrp docker`.
+The [installation guide](https://github.com/oscar-lima/mobipick_labs_docker_gui/blob/devel/doc/installation.md)
+lists the apt packages and commands for a fresh Ubuntu 22.04, 24.04 or 26.04.
+The **Host Dependencies** page of **Tools > Setup Wizard** checks Docker, the
+NVIDIA driver and the optional tools, shows the commands for the missing ones,
+and lets you copy them; it never runs them itself. Log out and back in after changing Docker group
+membership.
 
 When no matching Mobipick Labs image is installed, the GUI opens the setup
 wizard so you can pull one on the host PC with streamed output. If you choose
@@ -209,23 +201,33 @@ docker pull ozkrelo/x_mobipick_labs:noetic-v2.0
 
 ## Installation
 
-Install the released package from PyPI:
+New PC? Follow the
+[installation guide](https://github.com/oscar-lima/mobipick_labs_docker_gui/blob/devel/doc/installation.md):
+it goes from a fresh Ubuntu to the running tables demo, including Docker and
+the NVIDIA setup.
+
+With Docker already set up, install the released package from PyPI with
+`pipx`, then log out and back in, or open a new terminal, so that the command
+is found:
 
 ```bash
-python -m pip install mobipick-labs-docker-gui
+sudo apt install -y pipx
+pipx ensurepath
+pipx install mobipick-labs-docker-gui
 ```
 
-If you installed an older released version, upgrade it in the same Python
-environment:
+Do not use the system's `pip`: Ubuntu 24.04 and newer refuse it with
+`externally-managed-environment`. Inside a virtual environment,
+`python -m pip install mobipick-labs-docker-gui` works as well.
+
+If the window does not open and Qt reports that it cannot load the platform
+plugin "xcb", install the libraries from step 1 of the guide.
+
+Update to the newest release:
 
 ```bash
-python -m pip install --upgrade mobipick-labs-docker-gui
-python -m pip show mobipick-labs-docker-gui
+pipx install --force mobipick-labs-docker-gui
 ```
-
-If the command was installed with `--user` and your shell cannot find
-`mobipick-labs-docker-gui`, make sure Python's user script directory is on
-`PATH`, for example `~/.local/bin` on many Linux systems.
 
 ## Development setup
 
