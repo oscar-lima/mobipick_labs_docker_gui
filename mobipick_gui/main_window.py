@@ -8624,7 +8624,12 @@ RUN set -eux; \\
             -s /bin/bash "${{USER}}"; \\
     fi
 
-RUN apt-get update && \\
+# A retired package mirror in the base image (snapshots.ros.org answers 403
+# for ROS Noetic, seen 2026-12-21) must not stop the build: qtwayland5 and
+# sudo come from the Ubuntu sources; the install still fails if they cannot.
+RUN (apt-get update || \\
+        echo "WARNING: apt-get update failed for at least one source;" \\
+             "installing from the sources that answered") && \\
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
         qtwayland5 sudo && \\
     rm -rf /var/lib/apt/lists/* && \\
