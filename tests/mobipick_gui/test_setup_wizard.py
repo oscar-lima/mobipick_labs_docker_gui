@@ -903,6 +903,34 @@ def test_setup_wizard_progress_labels_selected_step_count(tmp_path, monkeypatch)
     app.processEvents()
 
 
+def test_source_install_runs_in_the_public_image_when_the_dev_image_is_not_built(monkeypatch):
+    # the host-user image is a local-only tag: without it on this machine and without
+    # its build in this setup, Docker would ask Docker Hub for it and fail with 'not found'
+    from mobipick_gui.setup_wizard import SetupWizardSelection
+    import dataclasses
+    fields = {f.name: f.default for f in dataclasses.fields(SetupWizardSelection)
+              if f.default is not dataclasses.MISSING}
+    base = dict(fields, pull_public_images=True, public_images=['ozkrelo/x_mobipick_labs:noetic-v2.0'],
+                default_image='ozkrelo/x_mobipick_labs:noetic-v2.0', build_custom_image=False,
+                host_user='testuser', host_uid='1001', host_gid='1001',
+                compatible_workspace='', remember_completion=True,
+                base_image='ozkrelo/x_mobipick_labs:noetic-v2.0',
+                target_image='ozkrelo/x_mobipick_labs:testuser_user_from_2.0',
+                source_image='ozkrelo/x_mobipick_labs:testuser_user_from_2.0')
+    base = {k: v for k, v in base.items() if k in {f.name for f in dataclasses.fields(SetupWizardSelection)}}
+    window = MainWindow.__new__(MainWindow)
+    present = set()
+    monkeypatch.setattr(MainWindow, '_local_image_exists', staticmethod(lambda ref: ref in present))
+
+    assert window._source_install_image(SetupWizardSelection(**base)) == 'ozkrelo/x_mobipick_labs:noetic-v2.0'
+    built_now = dict(base, build_custom_image=True)
+    assert window._source_install_image(SetupWizardSelection(**built_now)) == base['target_image']
+    present.add(base['target_image'])     # built in an earlier setup
+    assert window._source_install_image(SetupWizardSelection(**base)) == base['target_image']
+    own = dict(base, source_image='ozkrelo/x_mobipick_labs:my_own')   # typed in: kept
+    assert window._source_install_image(SetupWizardSelection(**own)) == 'ozkrelo/x_mobipick_labs:my_own'
+
+
 def test_custom_image_dockerfile_creates_host_user_image():
     dockerfile = MainWindow._custom_image_dockerfile(
         'ozkrelo/x_mobipick_labs:noetic-v1.2'

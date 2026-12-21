@@ -8367,6 +8367,39 @@ class MainWindow(QMainWindow):
             self._focus_tab(key)
         return True
 
+    @staticmethod
+    def _local_image_exists(image_ref: str) -> bool:
+        """True when Docker has the image locally (unknown counts as present)."""
+        try:
+            result = subprocess.run(
+                ['docker', 'image', 'inspect', image_ref],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        return result.returncode == 0
+
+    def _source_install_image(self, selection: SetupWizardSelection) -> str:
+        """The image the source workspace install runs in.
+
+        The wizard proposes the host-user development image, a local-only tag.
+        When this setup does not build it and it does not exist yet, Docker
+        would look it up on Docker Hub and fail with 'not found'; the install
+        then runs in the default (public) image, or the development base image.
+        """
+        source = selection.source_image
+        if (
+            not source
+            or source != selection.target_image
+            or selection.build_custom_image
+            or self._local_image_exists(source)
+        ):
+            return source
+        return selection.default_image or selection.base_image or source
+
     def _start_source_workspace_install(
         self,
         selection: SetupWizardSelection,
@@ -8396,6 +8429,14 @@ class MainWindow(QMainWindow):
                 f'Failed to prepare the source workspace:\n{exc}',
             )
             return False
+        source_image = self._source_install_image(selection)
+        if source_image != selection.source_image:
+            tab.append_line_html(
+                '<i>The development image '
+                f'{html.escape(selection.source_image)} is not built on this '
+                'machine and this setup does not build it; installing in '
+                f'{html.escape(source_image)} instead.</i>'
+            )
         workspace_env = self._workspace_runtime_env(
             workspace.name,
             force_host_workspace=True,
@@ -8403,10 +8444,10 @@ class MainWindow(QMainWindow):
         workspace_env.update(
             self._image_runtime_env(
                 workspace_env,
-                image_ref=selection.source_image,
+                image_ref=source_image,
             )
         )
-        workspace_env['MOBIPICK_IMAGE'] = selection.source_image
+        workspace_env['MOBIPICK_IMAGE'] = source_image
         tab.set_environment_overrides(workspace_env)
         exec_id = uuid.uuid4().hex
         tab.exec_id = exec_id
